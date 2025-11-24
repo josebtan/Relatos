@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Relatos Anónimos</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
+</head>
+<body>
+  <!-- Header -->
+  <header class="site-header">
+    <div class="header-content">
+      <h1>Relatos Anónimos</h1>
+      <p class="tagline">Comparte tus historias sin revelar tu identidad</p>
+    </div>
+  </header>
+
+  <div class="main-wrapper">
+    <!-- Sidebar izquierdo - Filtros -->
+    <aside id="tag-filter" class="sidebar left-sidebar">
+      <div id="extra-filters">
+        <h3>Filtrar por</h3>
+        
+        <div class="form-group">
+          <label for="filter-age-min">Edad entre:</label>
+          <div class="age-range">
+            <input type="number" id="filter-age-min" placeholder="Mín" min="13" max="99">
+            <span>-</span>
+            <input type="number" id="filter-age-max" placeholder="Máx" min="13" max="99">
+          </div>
+        </div>
+    
+        <div class="form-group">
+          <label for="filter-gender">Sexo:</label>
+          <select id="filter-gender">
+            <option value="any">Cualquiera</option>
+            <option value="masculino">Masculino</option>
+            <option value="femenino">Femenino</option>
+            <option value="none">No especificado</option>
+          </select>
+        </div>
+    
+        <div class="filter-buttons">
+          <button id="apply-filters" class="filter-btn">Aplicar filtros</button>
+          <button id="clear-filters" class="filter-btn secondary">Limpiar</button>
+        </div>
+      </div>
+      
+      <h3>Temática</h3>
+      <ul id="tag-list"></ul>
+    </aside>
+
+    <!-- Contenido principal -->
+    <div class="main-content">
+      <div id="post-form" class="post-form">
+        <textarea
+          id="message"
+          placeholder="Comparte tu historia (máx. 1000 caracteres)"
+          maxlength="1000"
+        ></textarea>
+        <p id="char-count" class="char-count"></p>
+        
+        <div class="form-fields">
+          <div class="form-group">
+            <label for="age">Edad (opcional):</label>
+            <input type="number" id="age" min="13" max="99" placeholder="Ej: 25">
+          </div>
+          
+          <div class="form-group">
+            <label for="gender">Género:</label>
+            <select id="gender">
+              <option value="none">Prefiero no decir</option>
+              <option value="masculino">Masculino</option>
+              <option value="femenino">Femenino</option>
+            </select>
+          </div>
+          
+          <div class="form-group">
+            <label for="tags">Temas (separados por coma):</label>
+            <input type="text" id="tags" placeholder="ej: amor, amistad">
+          </div>
+        </div>
+        
+        <button id="submit-button" class="submit-btn">Publicar</button>
+      </div>
+      
+      <h2 class="section-title">Últimas Publicaciones</h2>
+      <div id="posts" class="posts-container"></div>
+    </div>
+
+    <!-- Sidebar derecho - Futuro contenido -->
+    <aside class="sidebar right-sidebar">
+      <h3>Espacio Futuro</h3>
+      <div class="placeholder-content">
+        <p>Aquí se agregará contenido adicional en el futuro</p>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="footer-content">
+      <div class="footer-section">
+        <h3>Relatos Anónimos</h3>
+        <p>Un espacio seguro para compartir tus historias</p>
+      </div>
+      <div class="footer-section">
+        <h3>Normas</h3>
+        <ul>
+          <li>Respeto a todos los usuarios</li>
+          <li>Contenido apropiado</li>
+          <li>Anonimato garantizado</li>
+        </ul>
+      </div>
+      <div class="footer-section">
+        <h3>Contacto</h3>
+        <p>info@relatosanonimos.com</p>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <p>&copy; 2023 Relatos Anónimos. Todos los derechos reservados.</p>
+    </div>
+  </footer>
+
+  <!-- Botón de modo oscuro -->
+  <button id="dark-mode-toggle" class="dark-mode-btn">
+    <span class="dark-mode-icon">🌙</span>
+    <span class="light-mode-icon">☀️</span>
+  </button>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
