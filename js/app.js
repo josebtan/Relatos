@@ -1,3 +1,4 @@
+/*./js/app.js*/
 import { app, db } from './firebase/config.js';
 import { submitPost, loadPosts, handleScroll } from './modules/posts.js';
 import { setupCharCounter, showAlert, getElement } from './modules/utils.js';

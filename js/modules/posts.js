@@ -1,3 +1,5 @@
+// ./js/modules/posts.js (optimizado, paginación + realtime para nuevos posts)
+
 import {
   db,
   collection,
@@ -8,46 +10,37 @@ import {
   serverTimestamp,
   limit,
   startAfter,
-  getDoc,
   getDocs,
   doc,
-  increment,
   where
 } from '../firebase/config.js';
+
 import { encryptMessage, decryptMessage } from './encryption.js';
 import { handleVote, updateButtonStates } from './votes.js';
-import { setupCommentsListeners, setupCommentForm } from './comments.js';
+import { setupCommentForm } from './comments.js';
 import { formatSmartDate, formatFullDateTime, getElement, showAlert } from './utils.js';
+
+// -------------------------
+// Config
+// -------------------------
+const PAGE_SIZE = 10;
 
 let lastVisible = null;
 let loading = false;
-let hasMore = true;
 let currentFilterTag = 'all';
-let currentUnsubscribe = null;
-let postsListener = null;
-const initialLoadLimit = 15;
-const loadMoreLimit = 8;
-const tagsSet = new Set();
-const loadedPostIds = new Set();
+let tagsSet = new Set();
+let realtimeUnsubscribe = null;
 
-function cleanup() {
-  if (currentUnsubscribe) currentUnsubscribe();
-  if (postsListener) postsListener();
-  loadedPostIds.clear();
-  tagsSet.clear();
-  lastVisible = null;
-}
-
+// -------------------------
+// Public: submitPost
+// -------------------------
 export async function submitPost(messageInput, age, gender, tags) {
   const message = messageInput.value.trim();
-  if (message === '') throw new Error('Por favor escribe un mensaje antes de publicar.');
+  if (!message) throw new Error('Por favor escribe un mensaje antes de publicar.');
 
   const encryptedMessage = encryptMessage(message);
-  try {
-    const submitBtn = getElement('#submit-button');
-    submitBtn.disabled = true;
-    submitBtn.textContent = 'Publicando...';
 
+  try {
     await addDoc(collection(db, 'mensajes'), {
       texto: encryptedMessage,
       edad: age || null,
@@ -58,130 +51,150 @@ export async function submitPost(messageInput, age, gender, tags) {
       timestamp: serverTimestamp(),
       commentCount: 0
     });
+
+    // limpiamos inputs (UI)
     messageInput.value = '';
-    getElement('#tags').value = '';
-  } catch (error) {
-    showAlert(`Error al publicar: ${error.message}`, 'error');
-    throw error;
-  } finally {
-    const submitBtn = getElement('#submit-button');
-    submitBtn.disabled = false;
-    submitBtn.textContent = 'Publicar';
+    const tagsInput = getElement('#tags');
+    if (tagsInput) tagsInput.value = '';
+
+  } catch (err) {
+    console.error('Error al publicar:', err);
+    showAlert(`Error al publicar: ${err.message}`, 'error');
+    throw err;
   }
 }
 
+// -------------------------
+// Public: loadPosts (inicial / load more)
+// -------------------------
 export async function loadPosts(loadMore = false, filterTag = 'all') {
-  if (filterTag !== currentFilterTag) {
-    cleanup();
+  // Si cambiamos filtro, reiniciamos todo
+  if (!loadMore) {
+    getElement('#posts').innerHTML = '';
+    lastVisible = null;
+    tagsSet = new Set();
     currentFilterTag = filterTag;
   }
 
-  if (loading || !hasMore) return;
+  if (loading) return;
   loading = true;
 
   try {
     const base = collection(db, 'mensajes');
-    let q;
 
+    // Construir constraints de forma dinámica para NO pasar undefined a query()
+    const constraints = [];
     if (filterTag !== 'all') {
-      if (loadMore && lastVisible) {
-        q = query(
-          base,
-          where('tags', 'array-contains', filterTag),
-          orderBy('timestamp', 'desc'),
-          startAfter(lastVisible),
-          limit(loadMoreLimit)
-        );
-      } else {
-        q = query(
-          base,
-          where('tags', 'array-contains', filterTag),
-          orderBy('timestamp', 'desc'),
-          limit(initialLoadLimit)
-        );
-      }
-    } else if (loadMore && lastVisible) {
-      q = query(
-        base,
-        orderBy('timestamp', 'desc'),
-        startAfter(lastVisible),
-        limit(loadMoreLimit)
-      );
-    } else {
-      q = query(
-        base,
-        orderBy('timestamp', 'desc'),
-        limit(initialLoadLimit)
-      );
+      constraints.push(where('tags', 'array-contains', filterTag));
+    }
+    constraints.push(orderBy('timestamp', 'desc'));
+    if (lastVisible) constraints.push(startAfter(lastVisible));
+    constraints.push(limit(PAGE_SIZE));
+
+    const q = query(base, ...constraints);
+
+    const snapshot = await getDocs(q);
+
+    // Si no hay documentos en la página solicitada y es la primera carga -> limpiar y retornar
+    if (snapshot.empty && !loadMore) {
+      loading = false;
+      // habilitar listener para nuevos posts aun si no hay datos
+      enableRealtimeNewPosts(filterTag);
+      return;
     }
 
-    if (!loadMore) {
-      getElement('#posts').innerHTML = '';
-      loadedPostIds.clear();
+    const container = getElement('#posts');
+    if (!container) {
+      console.warn('Contenedor #posts no encontrado');
+      loading = false;
+      return;
     }
 
-    if (postsListener) postsListener();
-
-    postsListener = onSnapshot(q, (snapshot) => {
-      const container = getElement('#posts');
-      let newPostsAdded = false;
-
-      snapshot.forEach((docSnap) => {
-        if (!loadedPostIds.has(docSnap.id)) {
-          renderPost(docSnap, container);
-          loadedPostIds.add(docSnap.id);
-          newPostsAdded = true;
-
-          const data = docSnap.data();
-          (data.tags || []).forEach(t => tagsSet.add(t));
-        }
-      });
-
-      if (newPostsAdded) {
-        lastVisible = snapshot.docs[snapshot.docs.length - 1];
-        hasMore = snapshot.docs.length >= (loadMore ? loadMoreLimit : initialLoadLimit);
-        setupCommentsListeners(snapshot);
-        renderTagFilter();
+    snapshot.forEach(docSnap => {
+      // evitar duplicados por si el listener en realtime ya agregó el mismo post
+      if (!document.getElementById('post-' + docSnap.id)) {
+        renderPost(docSnap, container);
       }
-    }, (error) => {
-      console.error("Error en listener de posts:", error);
-      showAlert("Error al cargar publicaciones", "error");
+      const data = docSnap.data();
+      (data.tags || []).forEach(t => tagsSet.add(t));
     });
 
-  } catch (error) {
-    console.error("Error al cargar posts:", error);
-    showAlert("Error al cargar publicaciones", "error");
+    // actualizar paginación
+    lastVisible = snapshot.docs[snapshot.docs.length - 1] || lastVisible;
+
+    // render de filtro de tags
+    renderTagFilter();
+
+    // encender listener realtime (solo para posts nuevos)
+    enableRealtimeNewPosts(filterTag);
+
+  } catch (err) {
+    console.error('Error al cargar posts:', err);
+    showAlert('Error al cargar publicaciones', 'error');
   } finally {
     loading = false;
   }
 }
 
-function renderTagFilter() {
-  const ul = getElement('#tag-list');
-  ul.innerHTML = '';
+// -------------------------
+// Realtime: escuchar SOLO nuevos posts (no paginación)
+// -------------------------
+function enableRealtimeNewPosts(filterTag = 'all') {
+  // cerrar listener anterior si existía
+  if (realtimeUnsubscribe) {
+    try { realtimeUnsubscribe(); } catch (e) { /* noop */ }
+    realtimeUnsubscribe = null;
+  }
 
-  const allLi = document.createElement('li');
-  allLi.textContent = 'Todos';
-  allLi.classList.toggle('active', currentFilterTag === 'all');
-  allLi.addEventListener('click', () => loadPosts(false, 'all'));
-  ul.appendChild(allLi);
+  const base = collection(db, 'mensajes');
 
-  Array.from(tagsSet).sort().forEach(tag => {
-    const li = document.createElement('li');
-    li.textContent = tag;
-    li.classList.toggle('active', currentFilterTag === tag);
-    li.addEventListener('click', () => loadPosts(false, tag));
-    ul.appendChild(li);
+  // escuchamos sólo el post más reciente para detectar adiciones
+  const q = query(base, orderBy('timestamp', 'desc'), limit(1));
+
+  realtimeUnsubscribe = onSnapshot(q, (snapshot) => {
+    snapshot.docChanges().forEach(change => {
+      if (change.type === 'added') {
+        const docSnap = change.doc;
+        const data = docSnap.data();
+
+        // Si ya existe en el DOM lo ignoramos (evita duplicados)
+        if (document.getElementById('post-' + docSnap.id)) return;
+
+        // Si hay un filtro activo, respetarlo
+        if (filterTag !== 'all' && !((data.tags || []).includes(filterTag))) return;
+
+        const container = getElement('#posts');
+        if (!container) return;
+
+        // insertar al tope (nuevo)
+        renderPost(docSnap, container, true);
+      }
+    });
+  }, (err) => {
+    console.error('Realtime posts listener error:', err);
+    // no mostramos alerta constante por un listener; pero queda registrado en consola
   });
 }
 
-function renderPost(docSnap, container) {
+// -------------------------
+// Render de post (agregar al DOM)
+// -------------------------
+function renderPost(docSnap, container, insertAtTop = false) {
   const data = docSnap.data();
-  const decrypted = decryptMessage(data.texto);
-  const date = data.timestamp?.toDate() || new Date();
+  let decrypted = '';
+  try {
+    decrypted = decryptMessage(data.texto);
+  } catch (e) {
+    console.warn('Error desencriptando mensaje', docSnap.id, e);
+    decrypted = '[Mensaje no disponible]';
+  }
+
+  const date = data.timestamp?.toDate?.() || new Date();
 
   const div = document.createElement('div');
   div.className = 'post';
+  div.id = 'post-' + docSnap.id;
+
   div.innerHTML = `
     <div class="post-header">
       <div class="post-id-row">
@@ -208,103 +221,160 @@ function renderPost(docSnap, container) {
       <div class="vote-buttons">
         <button class="like-btn" id="like-${docSnap.id}">
           <span class="icon">👍</span>
-          <span class="count">${data.likes}</span>
+          <span class="count">${data.likes ?? 0}</span>
         </button>
         <button class="dislike-btn" id="dislike-${docSnap.id}">
           <span class="icon">👎</span>
-          <span class="count">${data.dislikes}</span>
+          <span class="count">${data.dislikes ?? 0}</span>
         </button>
       </div>
     </div>
 
     <div class="comments-section">
       <div class="comments-header">
-        <h4>Comentarios (<span id="comment-count-${docSnap.id}">${data.commentCount || 0}</span>)</h4>
+        <h4>Comentarios (<span id="comment-count-${docSnap.id}">${data.commentCount ?? 0}</span>)</h4>
         <button id="toggle-comments-${docSnap.id}" class="toggle-comments-btn">Mostrar comentarios</button>
       </div>
       <div id="comment-preview-${docSnap.id}" class="comment-preview">Cargando vista previa...</div>
       <div id="comments-${docSnap.id}" class="comments-container hidden"></div>
       <form id="comment-form-${docSnap.id}" class="comment-form hidden">
-        <textarea
-          id="comment-input-${docSnap.id}"
-          placeholder="Escribe un comentario..."
-          maxlength="500"
-        ></textarea>
+        <textarea id="comment-input-${docSnap.id}" placeholder="Escribe un comentario..." maxlength="500"></textarea>
         <button type="submit">Comentar</button>
       </form>
     </div>
   `;
 
-  container.appendChild(div);
+  if (insertAtTop) {
+    container.prepend(div);
+  } else {
+    container.appendChild(div);
+  }
 
-  setTimeout(() => {
-    div.classList.add('post-visible');
+  // animación de entrada
+  setTimeout(() => div.classList.add('post-visible'), 20);
 
-    const likeBtn = div.querySelector(`#like-${docSnap.id}`);
-    const dislikeBtn = div.querySelector(`#dislike-${docSnap.id}`);
+  // configurar eventos del post
+  setupPostListeners(docSnap.id);
 
+  // cargar vista previa de comentario de forma asíncrona (no bloqueante)
+  loadCommentPreview(docSnap.id).catch(err => {
+    // fallos en preview no rompen el flujo
+    console.debug('No se pudo cargar preview de comentario para', docSnap.id, err);
+  });
+}
+
+// -------------------------
+// Listeners por post (votos, comentarios)
+// -------------------------
+function setupPostListeners(postId) {
+  const likeBtn = getElement(`#like-${postId}`);
+  const dislikeBtn = getElement(`#dislike-${postId}`);
+
+  if (likeBtn) {
     likeBtn.addEventListener('click', async () => {
       try {
-        await handleVote('like', docSnap.id);
-        updateButtonStates(docSnap.id);
-      } catch (error) {
-        console.error("Error al votar:", error);
-        showAlert("Error al registrar tu voto", "error");
+        await handleVote('like', postId);
+        updateButtonStates(postId);
+      } catch (err) {
+        console.error('Error al votar like:', err);
+        showAlert('Error al registrar tu voto', 'error');
       }
     });
+  }
 
+  if (dislikeBtn) {
     dislikeBtn.addEventListener('click', async () => {
       try {
-        await handleVote('dislike', docSnap.id);
-        updateButtonStates(docSnap.id);
-      } catch (error) {
-        console.error("Error al votar:", error);
-        showAlert("Error al registrar tu voto", "error");
+        await handleVote('dislike', postId);
+        updateButtonStates(postId);
+      } catch (err) {
+        console.error('Error al votar dislike:', err);
+        showAlert('Error al registrar tu voto', 'error');
       }
     });
+  }
 
-    updateButtonStates(docSnap.id);
-    setupCommentForm(docSnap.id);
-    loadCommentPreview(docSnap.id);
-  }, 50);
+  updateButtonStates(postId);
+  setupCommentForm(postId);
 }
+
+// -------------------------
+// Cargar preview de comentario (primer comentario)
+// -------------------------
+import { getDocs as _getDocs, query as _query, orderBy as _orderBy, limit as _limit, collection as _collection } from '../firebase/config.js';
 
 async function loadCommentPreview(postId) {
   try {
-    const commentsRef = collection(db, "mensajes", postId, "comentarios");
-    const q = query(commentsRef, orderBy("timestamp", "asc"), limit(1));
-    const snapshotPreview = await getDocs(q);
+    // Usamos imports directos desde firebase/config ya disponibles en este módulo,
+    // pero para evitar colisiones de nombres reimportamos helpers (alias arriba).
+    const commentsRef = _collection(db, 'mensajes', postId, 'comentarios');
+    const q = _query(commentsRef, _orderBy('timestamp', 'asc'), _limit(1));
+    const snapshotPreview = await _getDocs(q);
 
     const previewContainer = document.getElementById(`comment-preview-${postId}`);
     if (!previewContainer) return;
 
     if (snapshotPreview.empty) {
-      previewContainer.textContent = "Sin comentarios aún.";
+      previewContainer.textContent = 'Sin comentarios aún.';
       return;
     }
 
     const firstComment = snapshotPreview.docs[0].data();
-    const decrypted = decryptMessage(firstComment.texto || "");
-    const previewText = decrypted.length > 100 ? decrypted.slice(0, 100) + "…" : decrypted;
+    const decrypted = (() => {
+      try { return decryptMessage(firstComment.texto || ''); }
+      catch (e) { return '[Comentario no disponible]'; }
+    })();
 
-    previewContainer.innerHTML = `
-      <div class="comment-preview-text">"${previewText}"</div>
-    `;
+    const previewText = decrypted.length > 100 ? decrypted.slice(0, 100) + '…' : decrypted;
+    previewContainer.innerHTML = `<div class="comment-preview-text">"${previewText}"</div>`;
+
   } catch (err) {
-    console.error("Error cargando vista previa de comentario:", err);
+    console.debug('Error cargando vista previa de comentario:', err);
+    // No showAlert para no saturar al usuario
   }
 }
 
+// -------------------------
+// Render filtro de tags
+// -------------------------
+function renderTagFilter() {
+  const ul = getElement('#tag-list');
+  if (!ul) return;
+  ul.innerHTML = '';
+
+  const allLi = document.createElement('li');
+  allLi.textContent = 'Todos';
+  allLi.classList.toggle('active', currentFilterTag === 'all');
+  allLi.addEventListener('click', () => loadPosts(false, 'all'));
+  ul.appendChild(allLi);
+
+  Array.from(tagsSet).sort().forEach(tag => {
+    const li = document.createElement('li');
+    li.textContent = tag;
+    li.classList.toggle('active', currentFilterTag === tag);
+    li.addEventListener('click', () => loadPosts(false, tag));
+    ul.appendChild(li);
+  });
+}
+
+// -------------------------
+// Scroll infinito (publico, usar desde app.js)
+// -------------------------
 export function handleScroll() {
-  if (currentFilterTag === 'all') {
-    const { scrollTop, scrollHeight, clientHeight } = document.documentElement;
-    if (scrollHeight - (scrollTop + clientHeight) < 500) {
-      loadPosts(true, 'all');
-    }
-  } else {
-    const { scrollTop, scrollHeight, clientHeight } = document.documentElement;
-    if (scrollHeight - (scrollTop + clientHeight) < 500) {
-      loadPosts(true, currentFilterTag);
-    }
+  const { scrollTop, scrollHeight, clientHeight } = document.documentElement;
+  if (scrollHeight - (scrollTop + clientHeight) < 600) {
+    loadPosts(true, currentFilterTag);
   }
+}
+
+// -------------------------
+// Cleanup (opcional): cerrar listener realtime (si requiere usarlo)
+// -------------------------
+export function cleanupPostsModule() {
+  if (realtimeUnsubscribe) {
+    try { realtimeUnsubscribe(); } catch (e) { /* noop */ }
+    realtimeUnsubscribe = null;
+  }
+  lastVisible = null;
+  tagsSet = new Set();
 }

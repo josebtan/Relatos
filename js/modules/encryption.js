@@ -1,3 +1,4 @@
+//./js/modules/encryption.js
 const SECRET_KEY = "claveSecreta123";
 
 export function encryptMessage(message) {

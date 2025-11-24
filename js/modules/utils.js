@@ -1,4 +1,4 @@
-/**
+/** ./js/modules/utils.js
  * Módulo de utilidades para la aplicación
  * @module Utils
  */

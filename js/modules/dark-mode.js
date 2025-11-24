@@ -1,4 +1,4 @@
-// dark-mode.js
+//./js/modules/dark-mode.js
 export function setupDarkMode() {
   const darkModeToggle = document.getElementById('dark-mode-toggle');
   const prefersDarkScheme = window.matchMedia('(prefers-color-scheme: dark)');
